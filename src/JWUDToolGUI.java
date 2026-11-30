@@ -78,7 +78,7 @@ import javax.swing.text.Document;
 
 public final class JWUDToolGUI extends JFrame {
 
-    private static final String VERSION = "1.3";
+    private static final String VERSION = "1.3.1";
     private static final String RELEASES_URL = "https://github.com/Maschell/JWUDTool/releases";
     private static final Pattern HEX32 = Pattern.compile("[0-9a-fA-F]{32}");
     private static final Pattern SPLIT_PART = Pattern.compile("game_part(\\d+)\\.wud", Pattern.CASE_INSENSITIVE);
@@ -91,17 +91,17 @@ public final class JWUDToolGUI extends JFrame {
     private static final Pattern LABELLED_DIR = Pattern.compile("(.+) \\((Game|Update|DLC|Demo|System title - not needed|Disc info - not needed|System update - not needed|Unknown title)\\)");
 
     private enum Action {
-        COMPRESS("compress", "Compress", "Make a smaller .wux",
+        COMPRESS("compress", "Compress", ".wud \u2192 .wux",
                 "Shrinks a .wud or split wudump dump (game_part1.wud) into game.wux. Lossless."),
-        DECOMPRESS("decompress", "Decompress", "Turn .wux back into .wud",
+        DECOMPRESS("decompress", "Decompress", ".wux \u2192 .wud",
                 "Rebuilds the full-size game.wud from a .wux."),
-        EXTRACT("extract", "Extract", "Get .app / .tmd / .tik files",
+        EXTRACT("extract", "Extract", ".app / .tmd / .tik",
                 "Pulls the encrypted title files out of the game partition (installable format). One folder per title ID."),
-        DECRYPT("unlock", "Decrypt all", "Plain code / content / meta",
+        DECRYPT("unlock", "Decrypt all", "Every file",
                 "Decrypts every partition to normal files. One folder per partition."),
-        DECRYPT_FILES("file", "Decrypt files", "Only paths that match",
+        DECRYPT_FILES("file", "Decrypt files", "Matching paths",
                 "Decrypts just the files whose path matches a regular expression."),
-        VERIFY("verify", "Verify", "Compare two images",
+        VERIFY("verify", "Verify", "Compare two",
                 "Checks that two images hold the same data, e.g. a .wud and its .wux. Uses the first two images in the list.");
 
         final String glyph, title, sub, help;
@@ -175,7 +175,7 @@ public final class JWUDToolGUI extends JFrame {
     private final JTextField regexField = new Theme.Field();
     private final CardLayout paramCards = new CardLayout();
     private final JPanel paramStack = Theme.transparent(paramCards);
-    private final JLabel actionHelp = Theme.muted(" ");
+    private final JTextArea actionHelp = new JTextArea();
 
     // options / output
     private final javax.swing.JCheckBox verifyBox = Theme.toggle("Verify the result after (de)compressing");
@@ -201,6 +201,9 @@ public final class JWUDToolGUI extends JFrame {
     private final JLabel statusLabel = new JLabel("Drop images to get started.");
     private final JTextArea logArea = Theme.console();
     private JPanel logCard;
+    private JComponent runBar;
+    private javax.swing.JSplitPane split;
+    private int savedSplit = -1;
 
     private volatile Process running;
     private volatile boolean cancelRequested;
@@ -238,15 +241,20 @@ public final class JWUDToolGUI extends JFrame {
         root.setBorder(new EmptyBorder(16, 18, 16, 18));
         root.add(buildHeader(), BorderLayout.NORTH);
 
-        JPanel leftCol = Theme.transparent(new BorderLayout(0, 14));
+        JPanel leftCol = fixedWidth(520, new BorderLayout(0, 14));
         leftCol.add(buildQueueCard(), BorderLayout.CENTER);
         leftCol.add(buildKeysCard(), BorderLayout.SOUTH);
-        JPanel rightCol = Theme.transparent(new BorderLayout(0, 14));
+        final JPanel rightCol = fixedWidth(480, new BorderLayout(0, 14));
         rightCol.add(buildActionCard(), BorderLayout.CENTER);
         rightCol.add(buildOutputCard(), BorderLayout.SOUTH);
-        leftCol.setPreferredSize(new Dimension(520, 400));
-        rightCol.setPreferredSize(new Dimension(480, 400));
-        JPanel body = Theme.transparent(new GridBagLayout());
+        JPanel body = new JPanel(new GridBagLayout()) {
+            @Override
+            public Dimension getMinimumSize() {
+                // never squash the action tiles / options; the image list can scroll instead
+                return new Dimension(100, rightCol.getPreferredSize().height);
+            }
+        };
+        body.setOpaque(false);
         GridBagConstraints c = new GridBagConstraints();
         c.fill = GridBagConstraints.BOTH;
         c.weighty = 1;
@@ -258,13 +266,22 @@ public final class JWUDToolGUI extends JFrame {
         c.weightx = 0.48;
         c.insets = new Insets(0, 0, 0, 0);
         body.add(rightCol, c);
-        root.add(body, BorderLayout.CENTER);
-
         JPanel south = Theme.transparent(new BorderLayout(0, 14));
-        south.add(buildRunBar(), BorderLayout.NORTH);
+        runBar = buildRunBar();
+        south.add(runBar, BorderLayout.NORTH);
         logCard = buildLogCard();
         south.add(logCard, BorderLayout.CENTER);
-        root.add(south, BorderLayout.SOUTH);
+        south.setMinimumSize(new Dimension(100, 120));
+
+        // Draggable divider between the controls and the log; the log gets any spare height.
+        split = new javax.swing.JSplitPane(javax.swing.JSplitPane.VERTICAL_SPLIT, body, south);
+        split.setUI(new Theme.GripSplitUI());
+        split.setBorder(null);
+        split.setOpaque(false);
+        split.setDividerSize(14);
+        split.setResizeWeight(0);
+        split.setContinuousLayout(true);
+        root.add(split, BorderLayout.CENTER);
 
         setContentPane(root);
 
@@ -301,6 +318,17 @@ public final class JWUDToolGUI extends JFrame {
         }
     }
 
+    private static JPanel fixedWidth(final int w, java.awt.LayoutManager lm) {
+        JPanel p = new JPanel(lm) {
+            @Override
+            public Dimension getPreferredSize() {
+                return new Dimension(w, super.getPreferredSize().height);
+            }
+        };
+        p.setOpaque(false);
+        return p;
+    }
+
     private JComponent buildHeader() {
         JPanel h = Theme.transparent(new BorderLayout());
         JPanel left = Theme.transparent(new FlowLayout(FlowLayout.LEFT, 0, 0));
@@ -328,7 +356,7 @@ public final class JWUDToolGUI extends JFrame {
         if (sub != null) t.add(Theme.muted(sub));
         p.add(t, BorderLayout.CENTER);
         if (trailing != null) p.add(trailing, BorderLayout.EAST);
-        p.setBorder(new EmptyBorder(0, 0, 12, 0));
+        p.setBorder(new EmptyBorder(0, 0, 8, 0));
         return p;
     }
 
@@ -354,6 +382,7 @@ public final class JWUDToolGUI extends JFrame {
 
         styleTable();
         JScrollPane sp = Theme.scroll(table, Theme.SURFACE);
+        sp.setPreferredSize(new Dimension(400, 30 + 38 * 3)); // about three rows; scrolls beyond that
         sp.setTransferHandler(new FileDropHandler());
         JPanel listWrap = Theme.transparent(new BorderLayout(0, 8));
         listWrap.add(sp, BorderLayout.CENTER);
@@ -423,7 +452,7 @@ public final class JWUDToolGUI extends JFrame {
         Theme.Card card = new Theme.Card(new BorderLayout());
         card.add(cardHeader("Action", null, null), BorderLayout.NORTH);
 
-        JPanel tiles = Theme.transparent(new GridLayout(3, 2, 8, 8));
+        JPanel tiles = Theme.transparent(new GridLayout(2, 3, 8, 8));
         ButtonGroup group = new ButtonGroup();
         for (Action a : Action.values()) {
             Theme.Tile t = new Theme.Tile(a.glyph, a.title, a.sub);
@@ -440,6 +469,7 @@ public final class JWUDToolGUI extends JFrame {
 
         // per-action parameters
         JPanel none = Theme.transparent(new BorderLayout());
+        none.add(actionHelp, BorderLayout.NORTH);
         paramStack.add(none, "none");
 
         JPanel ex = Theme.transparent(new BorderLayout(0, 6));
@@ -451,23 +481,27 @@ public final class JWUDToolGUI extends JFrame {
         paramStack.add(ex, "extract");
 
         JPanel df = Theme.transparent(new BorderLayout(0, 6));
-        df.add(Theme.caption("File path pattern (regular expression)"), BorderLayout.NORTH);
         regexField.setFont(Theme.MONO.deriveFont(13f));
-        df.add(regexField, BorderLayout.CENTER);
+        regexField.setToolTipText("File path pattern (regular expression), e.g. /code/app.xml or /content/Sound/.*");
+        df.add(regexField, BorderLayout.NORTH);
         JPanel chips = Theme.transparent(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        chips.setBorder(new EmptyBorder(6, 0, 0, 0));
-        for (final String preset : new String[] { "/code/app.xml", "/meta/meta.xml", "/.*.bfstm", "/content/Sound/.*", "/code/.*" }) {
+        chips.setBorder(new EmptyBorder(0, 0, 0, 0));
+        for (final String preset : new String[] { "/code/app.xml", "/meta/meta.xml", "/.*.bfstm", "/content/Sound/.*" }) {
             chips.add(Theme.button(preset, Theme.Kind.CHIP, e -> regexField.setText(preset)));
         }
-        df.add(chips, BorderLayout.SOUTH);
+        df.add(chips, BorderLayout.CENTER);
         onChange(regexField, this::refreshPreview);
         paramStack.add(df, "files");
 
-        JPanel lower = Theme.transparent(new BorderLayout(0, 10));
-        actionHelp.setVerticalAlignment(SwingConstants.TOP);
-        lower.add(actionHelp, BorderLayout.NORTH);
-        lower.add(paramStack, BorderLayout.CENTER);
-        center.add(lower, BorderLayout.CENTER);
+        actionHelp.setEditable(false);
+        actionHelp.setFocusable(false);
+        actionHelp.setLineWrap(true);
+        actionHelp.setWrapStyleWord(true);
+        actionHelp.setOpaque(false);
+        actionHelp.setBorder(null);
+        actionHelp.setFont(Theme.UI.deriveFont(12f));
+        actionHelp.setForeground(Theme.MUTED);
+        center.add(paramStack, BorderLayout.CENTER);
         card.add(center, BorderLayout.CENTER);
         return card;
     }
@@ -498,14 +532,14 @@ public final class JWUDToolGUI extends JFrame {
         p.add(r1);
         p.add(Box.createVerticalStrut(4));
         p.add(r2);
-        p.add(Box.createVerticalStrut(8));
+        p.add(Box.createVerticalStrut(6));
         JPanel sep = new JPanel();
         sep.setBackground(Theme.BORDER);
         sep.setMaximumSize(new Dimension(Integer.MAX_VALUE, 1));
         sep.setPreferredSize(new Dimension(10, 1));
         sep.setAlignmentX(0f);
         p.add(sep);
-        p.add(Box.createVerticalStrut(8));
+        p.add(Box.createVerticalStrut(4));
         p.add(verifyBox);
         p.add(overwriteBox);
         p.add(organiseBox);
@@ -522,7 +556,7 @@ public final class JWUDToolGUI extends JFrame {
 
     private JComponent buildKeysCard() {
         Theme.Card card = new Theme.Card(new BorderLayout());
-        card.add(cardHeader("Keys", "Only needed for Extract and Decrypt", null), BorderLayout.NORTH);
+        card.add(cardHeader("Keys", null, Theme.muted("Only needed for Extract and Decrypt")), BorderLayout.NORTH);
         JPanel p = Theme.transparent(new BorderLayout(0, 6));
         p.add(Theme.caption("Wii U common key"), BorderLayout.NORTH);
         commonKeyField.setToolTipText("32 hex characters. Leave empty to use common.key next to the JWUDTool jar or in ~/.wiiu");
@@ -599,8 +633,15 @@ public final class JWUDToolGUI extends JFrame {
         });
         logToggle.addActionListener(e -> {
             boolean show = !logCard.isVisible();
+            if (!show) savedSplit = split.getDividerLocation();
             logCard.setVisible(show);
             logToggle.setText(show ? "Hide log" : "Show log");
+            split.setEnabled(show);
+            if (show) {
+                split.setDividerLocation(savedSplit > 0 ? savedSplit : split.getHeight() / 2);
+            } else {
+                split.setDividerLocation(split.getHeight() - split.getDividerSize() - runBar.getPreferredSize().height);
+            }
             revalidate();
         });
         cancelButton.setEnabled(false);
@@ -620,7 +661,8 @@ public final class JWUDToolGUI extends JFrame {
         card.add(head, BorderLayout.NORTH);
         logArea.setBorder(new EmptyBorder(4, 0, 4, 4));
         JScrollPane sp = Theme.scroll(logArea, Theme.INPUT);
-        sp.setPreferredSize(new Dimension(900, 96));
+        sp.setPreferredSize(new Dimension(900, 120));
+        sp.setMinimumSize(new Dimension(100, 40));
         card.add(sp, BorderLayout.CENTER);
         return card;
     }
@@ -926,7 +968,7 @@ public final class JWUDToolGUI extends JFrame {
         }
 
         Action a = action();
-        actionHelp.setText("<html><div style='width:100%'>" + a.help + "</div></html>");
+        actionHelp.setText(a.help);
         paramCards.show(paramStack, a == Action.EXTRACT ? "extract" : a == Action.DECRYPT_FILES ? "files" : "none");
         verifyBox.setEnabled(a.isCompression());
         devBox.setEnabled(a.needsKeys());
@@ -1745,6 +1787,17 @@ public final class JWUDToolGUI extends JFrame {
         verifyBox.setSelected(prefs.getBoolean("verify", true));
         overwriteBox.setSelected(prefs.getBoolean("overwrite", false));
         organiseBox.setSelected(prefs.getBoolean("organise", true));
+        final int sp = prefs.getInt("split", -1);
+        addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override
+            public void windowOpened(java.awt.event.WindowEvent e) {
+                SwingUtilities.invokeLater(() -> {
+                    int top = split.getTopComponent().getPreferredSize().height;
+                    int max = split.getHeight() - split.getDividerSize() - 200; // always leave room for run bar + some log
+                    split.setDividerLocation(sp > 0 ? Math.min(sp, Math.max(top, max)) : Math.min(top, Math.max(max, 0)));
+                });
+            }
+        });
         outField.setText(prefs.get("outDir", ""));
         if (prefs.getBoolean("outCustom", false)) outCustom.setSelected(true);
     }
@@ -1758,6 +1811,7 @@ public final class JWUDToolGUI extends JFrame {
         prefs.putBoolean("verify", verifyBox.isSelected());
         prefs.putBoolean("overwrite", overwriteBox.isSelected());
         prefs.putBoolean("organise", organiseBox.isSelected());
+        if (split != null && logCard.isVisible() && split.getDividerLocation() > 0) prefs.putInt("split", split.getDividerLocation());
         prefs.put("outDir", outField.getText().trim());
         prefs.putBoolean("outCustom", outCustom.isSelected());
     }

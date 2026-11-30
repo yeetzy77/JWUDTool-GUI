@@ -294,7 +294,7 @@ public final class Theme {
             super(lm);
             this.fill = fill;
             setOpaque(false);
-            setBorder(new EmptyBorder(16, 18, 16, 18));
+            setBorder(new EmptyBorder(13, 18, 13, 18));
         }
 
         @Override
@@ -503,7 +503,7 @@ public final class Theme {
         b.setForeground(TEXT);
         b.setFocusPainted(false);
         b.setIconTextGap(12);
-        b.setBorder(new EmptyBorder(5, 0, 5, 0));
+        b.setBorder(new EmptyBorder(3, 0, 3, 0));
         b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         b.setIcon(new SwitchIcon(false, true));
         b.setSelectedIcon(new SwitchIcon(true, true));
@@ -709,8 +709,8 @@ public final class Theme {
             setFocusPainted(false);
             setOpaque(false);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            setPreferredSize(new Dimension(210, 54));
-            setMinimumSize(new Dimension(150, 54));
+            setPreferredSize(new Dimension(150, 54));
+            setMinimumSize(new Dimension(110, 54));
             addMouseListener(new MouseAdapter() {
                 @Override public void mouseEntered(MouseEvent e) { hover = true; repaint(); }
                 @Override public void mouseExited(MouseEvent e) { hover = false; repaint(); }
@@ -766,7 +766,7 @@ public final class Theme {
 
         public DropZone(final Runnable onClick) {
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            setPreferredSize(new Dimension(400, 200));
+            setPreferredSize(new Dimension(400, 170));
             addMouseListener(new MouseAdapter() {
                 @Override public void mouseClicked(MouseEvent e) { onClick.run(); }
                 @Override public void mouseEntered(MouseEvent e) { hover = true; repaint(); }
@@ -824,6 +824,33 @@ public final class Theme {
     }
 
     // ------------------------------------------------------------ UIs
+
+    /** Split pane with an invisible divider that shows a small grip and a resize cursor. */
+    public static final class GripSplitUI extends javax.swing.plaf.basic.BasicSplitPaneUI {
+        @Override
+        public javax.swing.plaf.basic.BasicSplitPaneDivider createDefaultDivider() {
+            return new javax.swing.plaf.basic.BasicSplitPaneDivider(this) {
+                private boolean hover;
+                {
+                    setBorder(null);
+                    addMouseListener(new MouseAdapter() {
+                        @Override public void mouseEntered(MouseEvent e) { hover = true; repaint(); }
+                        @Override public void mouseExited(MouseEvent e) { hover = false; repaint(); }
+                    });
+                }
+
+                @Override
+                public void paint(Graphics g) {
+                    if (!splitPane.isEnabled()) return;
+                    Graphics2D g2 = aa(g);
+                    int w = getWidth(), h = getHeight();
+                    g2.setColor(hover ? ACCENT : BORDER2);
+                    g2.fill(new RoundRectangle2D.Double(w / 2.0 - 22, h / 2.0 - 2, 44, 4, 4, 4));
+                    g2.dispose();
+                }
+            };
+        }
+    }
 
     public static final class ThinScrollBarUI extends BasicScrollBarUI {
         public static ComponentUI createUI(JComponent c) {
