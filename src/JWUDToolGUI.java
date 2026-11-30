@@ -78,7 +78,7 @@ import javax.swing.text.Document;
 
 public final class JWUDToolGUI extends JFrame {
 
-    private static final String VERSION = "1.2";
+    private static final String VERSION = "1.2.1";
     private static final String RELEASES_URL = "https://github.com/Maschell/JWUDTool/releases";
     private static final Pattern HEX32 = Pattern.compile("[0-9a-fA-F]{32}");
     private static final Pattern SPLIT_PART = Pattern.compile("game_part(\\d+)\\.wud", Pattern.CASE_INSENSITIVE);
@@ -271,6 +271,16 @@ public final class JWUDToolGUI extends JFrame {
         table.setTransferHandler(drop);
         dropZone.setTransferHandler(drop);
         logArea.setTransferHandler(drop);
+        // Text fields have their own drop handling that pastes a dropped file's path as text.
+        // Remove their drop targets so file drops anywhere in the window reach the file handler.
+        removeTextDropTargets(root);
+    }
+
+    private static void removeTextDropTargets(Component c) {
+        if (c instanceof javax.swing.text.JTextComponent && !(c instanceof JTextArea)) c.setDropTarget(null);
+        if (c instanceof java.awt.Container) {
+            for (Component k : ((java.awt.Container) c).getComponents()) removeTextDropTargets(k);
+        }
     }
 
     private JComponent buildHeader() {
@@ -669,7 +679,10 @@ public final class JWUDToolGUI extends JFrame {
             }
             Item item = probe(f, notes);
             if (item == null) continue;
-            if (containsFile(item.file)) continue;
+            if (containsFile(item.file)) {
+                notes.add(item.file.getAbsoluteFile().getParentFile().getName() + " / " + item.file.getName() + " is already in the list.");
+                continue;
+            }
             File gameKey = new File(item.file.getAbsoluteFile().getParentFile(), "game.key");
             String key = readKeyHex(gameKey);
             if (key != null) {
@@ -685,24 +698,42 @@ public final class JWUDToolGUI extends JFrame {
         if (added > 0) setStatus("Added " + added + " image" + (added == 1 ? "" : "s") + ".", Theme.ACCENT);
         for (String n : notes) log("[GUI] " + n + "\n");
         if (added == 0 && !notes.isEmpty()) setStatus(notes.get(notes.size() - 1), Theme.WARN);
+        else if (added == 0 && notes.isEmpty() && !files.isEmpty()) {
+            boolean dup = false;
+            for (File f : files) dup |= containsFile(f);
+            setStatus(dup ? "Already in the list." : "Nothing to add \u2014 no .wud / .wux images found there.", Theme.WARN);
+        }
     }
 
     private List<File> expandFolders(List<File> files) {
         List<File> out = new ArrayList<File>();
         for (File f : files) {
             if (f.isDirectory()) {
-                File[] children = f.listFiles();
-                if (children == null) continue;
-                Arrays.sort(children);
-                for (File ch : children) {
-                    String n = ch.getName().toLowerCase(Locale.ROOT);
-                    if (ch.isFile() && (n.endsWith(".wud") || n.endsWith(".wux"))) out.add(ch);
-                }
+                int before = out.size();
+                scanFolder(f, out, 0);
+                if (out.size() == before) log("[GUI] No .wud / .wux images found in " + f.getAbsolutePath() + "\n");
             } else {
                 out.add(f);
             }
         }
         return out;
+    }
+
+    /** Finds images in a folder and up to three levels below it (e.g. WUDUMP/GameName/game_part1.wud). */
+    private static void scanFolder(File dir, List<File> out, int depth) {
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        Arrays.sort(children);
+        for (File ch : children) {
+            String n = ch.getName().toLowerCase(Locale.ROOT);
+            if (ch.isFile()) {
+                Matcher m = SPLIT_PART.matcher(ch.getName());
+                if (m.matches() && !m.group(1).equals("1")) continue; // other parts are found via game_part1.wud
+                if (n.endsWith(".wud") || n.endsWith(".wux")) out.add(ch);
+            } else if (ch.isDirectory() && depth < 3 && !n.equals("extracted") && !n.equals("decrypted")) {
+                scanFolder(ch, out, depth + 1);
+            }
+        }
     }
 
     private Item probe(File f, List<String> notes) {
@@ -718,6 +749,7 @@ public final class JWUDToolGUI extends JFrame {
             if (part != 1) {
                 File first = new File(f.getAbsoluteFile().getParentFile(), "game_part1.wud");
                 if (first.isFile() && !containsFile(first)) return probe(first, notes);
+                if (first.isFile()) notes.add(f.getAbsoluteFile().getParentFile().getName() + " is already in the list.");
                 if (!first.isFile()) notes.add("Skipped " + name + " - for split dumps add game_part1.wud; the other parts are found automatically.");
                 return null;
             }
@@ -1652,7 +1684,7 @@ public final class JWUDToolGUI extends JFrame {
             Item i = items.get(r);
             switch (c) {
                 case 0: return i.file.getName();
-                case 1: return humanSize(i.size) + (i.type.startsWith("WUD \u00d7") ? "  \u00b7  " + i.type.substring(4) + " parts" : "");
+                case 1: return humanSize(i.size) + (i.type.startsWith("WUD \u00d7") ? " " + i.type.substring(4) : "");
                 case 2: return i.titleKey;
                 default: return i.status;
             }
@@ -1766,6 +1798,7 @@ public final class JWUDToolGUI extends JFrame {
             if (!s.isDrop()) return false;
             if (running != null) return false;
             boolean ok = s.isDataFlavorSupported(DataFlavor.javaFileListFlavor) || (uriList != null && s.isDataFlavorSupported(uriList));
+            if (ok && (s.getSourceDropActions() & COPY) == COPY) s.setDropAction(COPY); // never let the file manager treat it as a move
             if (ok) {
                 setDragging(true);
                 dragTimer.restart();
