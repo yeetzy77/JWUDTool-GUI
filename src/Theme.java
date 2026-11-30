@@ -798,7 +798,7 @@ public final class Theme {
             glyph(g2, "drop", w / 2 - 14, cy - 14, 28, lit ? ACCENT : TEXT2);
             center(g2, dragging ? "Release to add" : "Drop Wii U images here", UI_BOLD.deriveFont(15f), TEXT, w, cy + 50);
             center(g2, ".wud  ·  .wux  ·  game_part1.wud  ·  whole folders  ·  .key files", UI.deriveFont(12f), MUTED, w, cy + 72);
-            center(g2, "or click to browse", UI_BOLD.deriveFont(12f), ACCENT, w, cy + 96);
+            center(g2, "or click to browse  \u00b7  or copy files and press Ctrl+V", UI_BOLD.deriveFont(12f), ACCENT, w, cy + 96);
             g2.dispose();
         }
 

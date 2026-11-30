@@ -20,9 +20,30 @@ is available without typing commands. Works on Windows and Linux (and macOS).
 - Linux: run `./jwudtool-gui.sh` (or `java -jar JWUDTool-GUI.jar`).
 - You can also pass image paths: `./jwudtool-gui.sh /games/game.wud`.
 
+## Linux: launcher and "Open with" (recommended)
+Run `./install-linux.sh` once. It adds JWUDTool GUI to your app launcher and to
+right-click → **Open With** for `.wud` / `.wux` files (user-only, no sudo).
+If the GUI is already open, opened files are added to that window.
+Undo with `./install-linux.sh --uninstall`.
+
+## Adding images
+- **Drag and drop** onto the window (Windows, macOS, X11, GNOME/KDE Wayland).
+- **Copy and paste**: copy files in your file manager (Ctrl+C), click the GUI, press **Ctrl+V**
+  (or the Paste button). Copied paths as text work too.
+- **Open With** from your file manager (see above), or `./jwudtool-gui.sh file.wud`.
+- **+ Add** / click the drop area to browse.
+
+### Hyprland (and some other wlroots compositors)
+Java desktop apps run through XWayland, and Hyprland currently doesn't pass drags from
+native Wayland apps into XWayland windows, so drag-and-drop from your file manager won't
+arrive. Use **Ctrl+V** or **Open With** instead, or start your file manager under XWayland
+(e.g. `GDK_BACKEND=x11 thunar`, `QT_QPA_PLATFORM=xcb dolphin`) if you prefer dragging.
+`jwudtool-gui.sh` already sets `_JAVA_AWT_WM_NONREPARENTING=1`, which tiling compositors need
+for Java windows to draw correctly.
+
 ## Using it
 
-1. Drag `.wud`, `.wux` or `game_part1.wud` files (or whole game folders) into the window.
+1. Add `.wud`, `.wux` or `game_part1.wud` files (or whole game folders) — see "Adding images".
    You can queue several and they run one after another.
 2. Click an action tile: Compress, Decompress, Extract, Decrypt all, Decrypt files or Verify.
 3. Pick where the output goes (default: next to each image).

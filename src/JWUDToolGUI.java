@@ -78,11 +78,13 @@ import javax.swing.text.Document;
 
 public final class JWUDToolGUI extends JFrame {
 
-    private static final String VERSION = "1.2.1";
+    private static final String VERSION = "1.3";
     private static final String RELEASES_URL = "https://github.com/Maschell/JWUDTool/releases";
     private static final Pattern HEX32 = Pattern.compile("[0-9a-fA-F]{32}");
     private static final Pattern SPLIT_PART = Pattern.compile("game_part(\\d+)\\.wud", Pattern.CASE_INSENSITIVE);
     /** Placeholder in the -out path, replaced with the real game name once it has been read from the disc. */
+    private static final javax.swing.KeyStroke PASTE_KEY = javax.swing.KeyStroke.getKeyStroke(
+            System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac") ? "meta V" : "ctrl V");
     private static final String GAME_TOKEN = "<game name>";
     private static final Pattern TITLE_DIR = Pattern.compile("([0-9A-Fa-f]{16})");
     private static final Pattern PARTITION_DIR = Pattern.compile("(GM|GI)([0-9A-Fa-f]{16})|SI|UP[0-9A-Za-z]*");
@@ -274,6 +276,22 @@ public final class JWUDToolGUI extends JFrame {
         // Text fields have their own drop handling that pastes a dropped file's path as text.
         // Remove their drop targets so file drops anywhere in the window reach the file handler.
         removeTextDropTargets(root);
+
+        // Ctrl+V anywhere (except while typing in a text box) adds files copied in a file manager.
+        // This is the reliable route on compositors where drag-and-drop into XWayland apps fails (e.g. Hyprland).
+        root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(
+                PASTE_KEY, "pasteFiles");
+        root.getActionMap().put("pasteFiles", new javax.swing.AbstractAction() {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                pasteFiles();
+            }
+        });
+        table.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(
+                PASTE_KEY, "pasteFiles");
+        table.getInputMap(JComponent.WHEN_FOCUSED).put(
+                PASTE_KEY, "pasteFiles");
+        table.getActionMap().put("pasteFiles", root.getActionMap().get("pasteFiles"));
     }
 
     private static void removeTextDropTargets(Component c) {
@@ -319,6 +337,9 @@ public final class JWUDToolGUI extends JFrame {
 
         JPanel tools = Theme.transparent(new FlowLayout(FlowLayout.RIGHT, 4, 0));
         tools.add(Theme.button("+ Add", Theme.Kind.SECONDARY, e -> browseInputs()));
+        Theme.FlatButton paste = Theme.button("Paste", Theme.Kind.GHOST, e -> pasteFiles());
+        paste.setToolTipText("Add files you copied in your file manager (Ctrl+V)");
+        tools.add(paste);
         tools.add(Theme.button("Key file\u2026", Theme.Kind.GHOST, e -> loadTitleKeyForSelection()));
         tools.add(Theme.button("Remove", Theme.Kind.GHOST, e -> removeSelected()));
         tools.add(Theme.button("Clear", Theme.Kind.GHOST, e -> {
@@ -1522,6 +1543,98 @@ public final class JWUDToolGUI extends JFrame {
         if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) javaField.setText(fc.getSelectedFile().getAbsolutePath());
     }
 
+    /** Adds files from the clipboard: copied files (uri-list / GNOME / KDE formats) or pasted paths. */
+    private void pasteFiles() {
+        if (running != null) return;
+        List<File> files = new ArrayList<File>();
+        try {
+            Transferable t = Toolkit.getDefaultToolkit().getSystemClipboard().getContents(null);
+            if (t != null) files = filesFromTransferable(t);
+        } catch (Exception e) {
+            log("[GUI] Couldn't read the clipboard: " + e + "\n");
+        }
+        if (files.isEmpty()) {
+            setStatus("Clipboard has no files. Copy the image in your file manager (Ctrl+C), then paste here.", Theme.WARN);
+            return;
+        }
+        addFiles(files);
+    }
+
+    @SuppressWarnings("unchecked")
+    static List<File> filesFromTransferable(Transferable t) {
+        List<File> out = new ArrayList<File>();
+        try {
+            if (t.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+                for (Object o : (List<Object>) t.getTransferData(DataFlavor.javaFileListFlavor)) out.add((File) o);
+                if (!out.isEmpty()) return out;
+            }
+        } catch (Exception ignored) {
+        }
+        List<DataFlavor> textual = new ArrayList<DataFlavor>();
+        for (DataFlavor f : t.getTransferDataFlavors()) {
+            String mime = f.getPrimaryType() + "/" + f.getSubType();
+            if (mime.equals("text/uri-list") || mime.equals("x-special/gnome-copied-files") || mime.equals("application/x-kde-cutselection")) {
+                textual.add(0, f);
+            }
+        }
+        textual.add(DataFlavor.stringFlavor);
+        for (DataFlavor f : textual) {
+            String text = readFlavorText(t, f);
+            if (text == null) continue;
+            for (String line : text.split("[\r\n]+")) {
+                line = line.trim();
+                if (line.isEmpty() || line.startsWith("#") || line.equals("copy") || line.equals("cut")) continue;
+                if (line.length() > 1 && (line.startsWith("\"") && line.endsWith("\"") || line.startsWith("'") && line.endsWith("'"))) {
+                    line = line.substring(1, line.length() - 1);
+                }
+                File file = null;
+                if (line.startsWith("file:")) {
+                    try {
+                        file = new File(new URI(line.replace(" ", "%20")));
+                    } catch (Exception e) {
+                        file = null;
+                    }
+                } else if (line.startsWith("~/")) {
+                    file = new File(System.getProperty("user.home"), line.substring(2));
+                } else {
+                    file = new File(line);
+                }
+                if (file != null && file.isAbsolute() && file.exists()) out.add(file);
+            }
+            if (!out.isEmpty()) return out;
+        }
+        return out;
+    }
+
+    private static String readFlavorText(Transferable t, DataFlavor f) {
+        try {
+            if (!t.isDataFlavorSupported(f)) return null;
+            Object data = t.getTransferData(f);
+            if (data instanceof String) return (String) data;
+            if (data instanceof Reader) {
+                StringBuilder sb = new StringBuilder();
+                char[] buf = new char[2048];
+                int n;
+                try (Reader r = (Reader) data) {
+                    while ((n = r.read(buf)) > 0) sb.append(buf, 0, n);
+                }
+                return sb.toString();
+            }
+            if (data instanceof java.io.InputStream) {
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[2048];
+                int n;
+                try (java.io.InputStream in = (java.io.InputStream) data) {
+                    while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                }
+                return new String(bo.toByteArray(), "UTF-8");
+            }
+            if (data instanceof byte[]) return new String((byte[]) data, "UTF-8");
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
     private void browseInputs() {
         JFileChooser fc = chooser(null);
         fc.setMultiSelectionEnabled(true);
@@ -1811,25 +1924,8 @@ public final class JWUDToolGUI extends JFrame {
         public boolean importData(TransferSupport s) {
             setDragging(false);
             if (!canImport(s)) return false;
-            Transferable t = s.getTransferable();
-            List<File> files = new ArrayList<File>();
-            try {
-                if (t.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
-                    files.addAll((List<File>) t.getTransferData(DataFlavor.javaFileListFlavor));
-                } else {
-                    String data = (String) t.getTransferData(uriList);
-                    for (String line : data.split("\r?\n")) {
-                        line = line.trim();
-                        if (line.isEmpty() || line.startsWith("#")) continue;
-                        try {
-                            files.add(new File(new URI(line)));
-                        } catch (Exception ignored) {
-                        }
-                    }
-                }
-            } catch (Exception e) {
-                return false;
-            }
+            List<File> files = filesFromTransferable(s.getTransferable());
+            if (files.isEmpty()) return false;
             final List<File> f = files;
             SwingUtilities.invokeLater(() -> {
                 setDragging(false);
@@ -1865,16 +1961,65 @@ public final class JWUDToolGUI extends JFrame {
 
     // ---------------------------------------------------------------- main
 
+    private static final int INSTANCE_PORT = 47231;
+
+    /** If another copy is already open, hand it our files and return true. */
+    private static boolean sendToRunningInstance(String[] args) {
+        try (java.net.Socket sock = new java.net.Socket()) {
+            sock.connect(new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), INSTANCE_PORT), 400);
+            java.io.Writer w = new java.io.OutputStreamWriter(sock.getOutputStream(), "UTF-8");
+            w.write("JWUDTOOL-GUI\n");
+            for (String a : args) w.write(new File(a).getAbsolutePath() + "\n");
+            w.flush();
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** Accepts file paths from later launches (e.g. "Open with" in a file manager). */
+    private void listenForOtherInstances() {
+        final java.net.ServerSocket server;
+        try {
+            server = new java.net.ServerSocket(INSTANCE_PORT, 5, java.net.InetAddress.getLoopbackAddress());
+        } catch (IOException e) {
+            return; // port busy: just run without single-instance support
+        }
+        Thread t = new Thread(() -> {
+            while (true) {
+                try (java.net.Socket c = server.accept();
+                     java.io.BufferedReader r = new java.io.BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"))) {
+                    if (!"JWUDTOOL-GUI".equals(r.readLine())) continue;
+                    final List<File> files = new ArrayList<File>();
+                    String line;
+                    while ((line = r.readLine()) != null && files.size() < 500) if (!line.isEmpty()) files.add(new File(line));
+                    SwingUtilities.invokeLater(() -> {
+                        setState(java.awt.Frame.NORMAL);
+                        toFront();
+                        requestFocus();
+                        if (!files.isEmpty()) addFiles(files);
+                    });
+                } catch (IOException ignored) {
+                }
+            }
+        }, "jwudtool-instance");
+        t.setDaemon(true);
+        t.start();
+    }
+
     public static void main(String[] args) {
         if (args.length > 0 && (args[0].equals("--version") || args[0].equals("-v"))) {
             System.out.println("JWUDTool GUI " + VERSION);
             return;
         }
+        // Opening files while the app is already running adds them to the open window.
+        if (args.length > 0 && sendToRunningInstance(args)) return;
         // Any file paths given on the command line (or via "Open with") are added to the queue.
         SwingUtilities.invokeLater(() -> {
             Theme.install();
             JWUDToolGUI g = new JWUDToolGUI();
             g.setVisible(true);
+            g.listenForOtherInstances();
             if (args.length > 0) {
                 List<File> files = new ArrayList<File>();
                 for (String a : args) files.add(new File(a));
