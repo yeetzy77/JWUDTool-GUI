@@ -37,6 +37,21 @@ is available without typing commands. Works on Windows and Linux (and macOS).
 - Kiosk/dev discs: turn on "Kiosk / dev disc" in the Keys card and use the dev common key.
 - Keys are hidden (`1234****`) in the log, so the log is safe to share.
 
+### Game-named folders and labels
+With "Put results in a folder named after the game" on (the default), Extract and Decrypt
+first read the game's name from the disc's `meta.xml`, then save everything in a folder named
+after it. Each title folder JWUDTool creates is labelled:
+
+| Folder starts with | Label | Do you need it? |
+| --- | --- | --- |
+| `00050000` | Game | Yes |
+| `0005000E` | Update | Yes, install after the game |
+| `0005000C` | DLC | Yes, if you want the DLC |
+| `00050010` / `0005001B` / `00050030` | System title - not needed | No |
+| `SI` / `UP` (decrypt only) | Disc info / System update - not needed | No |
+
+Example: `extracted/The Legend of Zelda Twilight Princess HD/000500001019E600 (Game)`.
+
 ### Good to know (JWUDTool behaviour)
 - Compress always writes `game.wux`, decompress always writes `game.wud`, in the output folder.
   Keep each game in its own folder when batch-compressing (the GUI warns you otherwise).

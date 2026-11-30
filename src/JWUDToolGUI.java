@@ -78,10 +78,15 @@ import javax.swing.text.Document;
 
 public final class JWUDToolGUI extends JFrame {
 
-    private static final String VERSION = "1.1";
+    private static final String VERSION = "1.2";
     private static final String RELEASES_URL = "https://github.com/Maschell/JWUDTool/releases";
     private static final Pattern HEX32 = Pattern.compile("[0-9a-fA-F]{32}");
     private static final Pattern SPLIT_PART = Pattern.compile("game_part(\\d+)\\.wud", Pattern.CASE_INSENSITIVE);
+    /** Placeholder in the -out path, replaced with the real game name once it has been read from the disc. */
+    private static final String GAME_TOKEN = "<game name>";
+    private static final Pattern TITLE_DIR = Pattern.compile("([0-9A-Fa-f]{16})");
+    private static final Pattern PARTITION_DIR = Pattern.compile("(GM|GI)([0-9A-Fa-f]{16})|SI|UP[0-9A-Za-z]*");
+    private static final Pattern LABELLED_DIR = Pattern.compile("(.+) \\((Game|Update|DLC|Demo|System title - not needed|Disc info - not needed|System update - not needed|Unknown title)\\)");
 
     private enum Action {
         COMPRESS("compress", "Compress", "Make a smaller .wux",
@@ -173,6 +178,7 @@ public final class JWUDToolGUI extends JFrame {
     // options / output
     private final javax.swing.JCheckBox verifyBox = Theme.toggle("Verify the result after (de)compressing");
     private final javax.swing.JCheckBox overwriteBox = Theme.toggle("Overwrite existing files");
+    private final javax.swing.JCheckBox organiseBox = Theme.toggle("Put results in a folder named after the game");
     private final javax.swing.JCheckBox devBox = Theme.toggle("Kiosk / dev disc (no title key)");
     private final JRadioButton outNextTo = Theme.radio("Next to each image");
     private final JRadioButton outCustom = Theme.radio("Custom folder");
@@ -456,7 +462,7 @@ public final class JWUDToolGUI extends JFrame {
         r2.add(outCustom, BorderLayout.WEST);
         r2.add(outField, BorderLayout.CENTER);
         r2.add(outBrowse, BorderLayout.EAST);
-        for (JComponent j : new JComponent[] { r1, r2, verifyBox, overwriteBox }) j.setAlignmentX(0f);
+        for (JComponent j : new JComponent[] { r1, r2, verifyBox, overwriteBox, organiseBox }) j.setAlignmentX(0f);
 
         p.add(r1);
         p.add(Box.createVerticalStrut(4));
@@ -471,6 +477,10 @@ public final class JWUDToolGUI extends JFrame {
         p.add(Box.createVerticalStrut(8));
         p.add(verifyBox);
         p.add(overwriteBox);
+        p.add(organiseBox);
+        organiseBox.setToolTipText("Reads the game's name from the disc and labels each title folder (Game, Update, System title...)");
+        organiseBox.setSelected(true);
+        organiseBox.addActionListener(e -> refreshPreview());
         verifyBox.setSelected(true);
         verifyBox.addActionListener(e -> refreshPreview());
         overwriteBox.addActionListener(e -> refreshPreview());
@@ -867,6 +877,7 @@ public final class JWUDToolGUI extends JFrame {
         paramCards.show(paramStack, a == Action.EXTRACT ? "extract" : a == Action.DECRYPT_FILES ? "files" : "none");
         verifyBox.setEnabled(a.isCompression());
         devBox.setEnabled(a.needsKeys());
+        organiseBox.setEnabled(a.needsKeys());
         boolean outOn = a != Action.VERIFY;
         outNextTo.setEnabled(outOn);
         outCustom.setEnabled(outOn);
@@ -940,26 +951,46 @@ public final class JWUDToolGUI extends JFrame {
                 break;
         }
         cmd.add("-out");
-        cmd.add(outputFor(item).getAbsolutePath());
+        cmd.add(organising() ? new File(outputFor(item), GAME_TOKEN).getAbsolutePath() : outputFor(item).getAbsolutePath());
         if (a.isCompression() && !verifyBox.isSelected()) cmd.add("-noVerify");
         if (overwriteBox.isSelected()) cmd.add("-overwrite");
-        if (a.needsKeys()) {
-            if (devBox.isSelected()) {
-                cmd.add("-dev");
-            } else {
-                String tk = cleanHex(item.titleKey);
-                if (HEX32.matcher(tk).matches()) {
-                    cmd.add("-titleKey");
-                    cmd.add(tk);
-                }
-            }
-            String ck = commonKeyText();
-            if (HEX32.matcher(ck).matches()) {
-                cmd.add("-commonkey");
-                cmd.add(ck);
+        if (a.needsKeys()) addKeys(cmd, item);
+        return cmd;
+    }
+
+    private boolean organising() {
+        return action().needsKeys() && organiseBox.isSelected();
+    }
+
+    /** Command that decrypts only meta/meta.xml into a temp folder, so the game's name can be read. */
+    private List<String> nameProbeCommand(Item item, File tmp) {
+        List<String> cmd = baseCommand();
+        cmd.add("-in");
+        cmd.add(item.file.getAbsolutePath());
+        cmd.add("-decryptFile");
+        cmd.add("/meta/meta\\.xml");
+        cmd.add("-out");
+        cmd.add(tmp.getAbsolutePath());
+        cmd.add("-overwrite");
+        addKeys(cmd, item);
+        return cmd;
+    }
+
+    private void addKeys(List<String> cmd, Item item) {
+        if (devBox.isSelected()) {
+            cmd.add("-dev");
+        } else {
+            String tk = cleanHex(item.titleKey);
+            if (HEX32.matcher(tk).matches()) {
+                cmd.add("-titleKey");
+                cmd.add(tk);
             }
         }
-        return cmd;
+        String ck = commonKeyText();
+        if (HEX32.matcher(ck).matches()) {
+            cmd.add("-commonkey");
+            cmd.add(ck);
+        }
     }
 
     private List<String> verifyCommand() {
@@ -1058,9 +1089,22 @@ public final class JWUDToolGUI extends JFrame {
         final List<Item> work = new ArrayList<Item>(a == Action.VERIFY ? items.subList(0, 1) : items);
         final List<List<String>> commands = new ArrayList<List<String>>();
         final List<File> outputs = new ArrayList<File>();
+        final List<List<String>> probes = new ArrayList<List<String>>();
+        final List<File> probeDirs = new ArrayList<File>();
+        final boolean organise = organising();
         for (Item i : work) {
             commands.add(a == Action.VERIFY ? verifyCommand() : buildCommand(i));
             outputs.add(a == Action.VERIFY ? null : outputFor(i));
+            File tmp = null;
+            if (organise) {
+                try {
+                    tmp = Files.createTempDirectory("jwudgui-name").toFile();
+                } catch (IOException e) {
+                    tmp = null;
+                }
+            }
+            probeDirs.add(tmp);
+            probes.add(tmp == null ? null : nameProbeCommand(i, tmp));
             i.status = "Waiting";
         }
         if (a == Action.VERIFY) items.get(1).status = "Waiting";
@@ -1080,13 +1124,25 @@ public final class JWUDToolGUI extends JFrame {
                     setStatus((work.size() > 1 ? (idx + 1) + " of " + work.size() + "  \u00b7  " : "") + a.title + "  \u00b7  "
                             + item.file.getName(), Theme.ACCENT);
                 });
-                String result = runOne(commands.get(n), out, a);
+                List<String> cmd = commands.get(n);
+                File target = out;
+                if (organise) {
+                    String name = readGameName(probes.get(n), probeDirs.get(n), item);
+                    if (cancelRequested) break;
+                    target = new File(out, name);
+                    cmd = new ArrayList<String>(cmd);
+                    for (int k = 0; k < cmd.size(); k++) cmd.set(k, cmd.get(k).replace(GAME_TOKEN, name));
+                    unlabelFolders(target);
+                }
+                String result = runOne(cmd, target, a);
                 boolean good = result.startsWith("Done") || result.startsWith("Same");
                 if (good) ok++; else failed++;
+                if (organise) labelFolders(target);
+                final File finalOut = target;
                 ui(() -> {
                     item.status = result;
                     if (a == Action.VERIFY) items.get(1).status = result;
-                    if (out != null) lastOutput = out;
+                    if (finalOut != null) lastOutput = finalOut;
                     tableModel.fireTableDataChanged();
                 });
             }
@@ -1111,8 +1167,16 @@ public final class JWUDToolGUI extends JFrame {
 
     /** Runs one JWUDTool process and returns a short status for the table. */
     private String runOne(List<String> cmd, File out, Action a) {
-        log("\n> " + displayCommand(cmd) + "\n");
         StringBuilder all = new StringBuilder();
+        Integer code = runProcess(cmd, all, true);
+        if (code == null) return all.length() == 0 ? "Failed to start" : "Interrupted";
+        if (cancelRequested) return "Cancelled";
+        return summarise(all.toString(), code, a);
+    }
+
+    /** Runs a process, collecting its output. Returns the exit code, or null if it couldn't run. */
+    private Integer runProcess(List<String> cmd, StringBuilder all, boolean echo) {
+        if (echo) log("\n> " + displayCommand(cmd) + "\n");
         try {
             ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.directory(jarDir()); // README: common.key goes next to the jar
@@ -1126,22 +1190,171 @@ public final class JWUDToolGUI extends JFrame {
                     String chunk = new String(buf, 0, len);
                     all.append(chunk);
                     if (all.length() > 200_000) all.delete(0, 100_000);
-                    log(chunk);
+                    if (echo) log(chunk);
                 }
             }
-            int code = p.waitFor();
-            running = null;
-            if (cancelRequested) return "Cancelled";
-            return summarise(all.toString(), code, a);
+            return p.waitFor();
         } catch (IOException e) {
             log("[GUI] Could not start Java: " + e.getMessage() + "\n");
-            return "Failed to start";
+            return null;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return "Interrupted";
+            all.append("interrupted");
+            return null;
         } finally {
             running = null;
         }
+    }
+
+    // ------------------------------------------------------ game folders
+
+    /** Decrypts just meta.xml to a temp folder and returns a folder-safe game name. */
+    private String readGameName(List<String> probe, File tmp, Item item) {
+        String name = null;
+        if (probe != null) {
+            log("\n[GUI] Reading the game's name from the disc\u2026\n");
+            Integer code = runProcess(probe, new StringBuilder(), false);
+            if (code != null && !cancelRequested) name = nameFromMeta(tmp);
+            deleteTree(tmp);
+        }
+        if (name == null) {
+            name = fallbackName(item);
+            if (!cancelRequested) log("[GUI] Couldn't read the name from the disc, using \"" + name + "\" instead.\n");
+        } else {
+            log("[GUI] Game: " + name + "\n");
+        }
+        return name;
+    }
+
+    private static final Pattern META_TITLE_ID = Pattern.compile("<title_id[^>]*>\\s*([0-9A-Fa-f]{16})\\s*</title_id>");
+
+    /** Finds the base game's meta.xml under dir and returns its English name (or any name it has). */
+    static String nameFromMeta(File dir) {
+        List<File> metas = new ArrayList<File>();
+        collectMeta(dir, metas, 0);
+        String fallback = null;
+        for (File m : metas) {
+            String xml;
+            try {
+                xml = new String(Files.readAllBytes(m.toPath()), "UTF-8");
+            } catch (IOException e) {
+                continue;
+            }
+            String name = metaName(xml);
+            if (name == null) continue;
+            Matcher id = META_TITLE_ID.matcher(xml);
+            if (id.find() && id.group(1).toUpperCase(Locale.ROOT).startsWith("00050000")) return name;
+            if (fallback == null) fallback = name;
+        }
+        return fallback;
+    }
+
+    private static void collectMeta(File dir, List<File> out, int depth) {
+        File[] kids = dir == null || depth > 4 ? null : dir.listFiles();
+        if (kids == null) return;
+        Arrays.sort(kids);
+        for (File k : kids) {
+            if (k.isDirectory()) collectMeta(k, out, depth + 1);
+            else if (k.getName().equalsIgnoreCase("meta.xml")) out.add(k);
+        }
+    }
+
+    private static String metaName(String xml) {
+        String[] tags = { "longname_en", "shortname_en", "longname_ja", "shortname_ja", "longname_fr", "longname_de", "longname_es", "longname_it" };
+        for (String t : tags) {
+            Matcher m = Pattern.compile("<" + t + "[^>]*>(.*?)</" + t + ">", Pattern.DOTALL).matcher(xml);
+            if (m.find()) {
+                String v = sanitizeFolderName(unescapeXml(m.group(1)));
+                if (!v.isEmpty()) return v;
+            }
+        }
+        return null;
+    }
+
+    private static String unescapeXml(String s) {
+        return s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&#10;", "\n")
+                .replace("&amp;", "&");
+    }
+
+    /** Makes a name safe as a folder on Windows, Linux and macOS. */
+    static String sanitizeFolderName(String s) {
+        String v = s.replaceAll("[\\r\\n\\t]+", " ");
+        v = v.replaceAll("[\\u2122\\u00AE\\u00A9]", "");
+        v = v.replace(":", " -").replaceAll("[<>\"/\\\\|?*\\x00-\\x1F]", "");
+        v = v.replaceAll("\\s+", " ").trim();
+        v = v.replaceAll("[. ]+$", "");
+        if (v.length() > 80) v = v.substring(0, 80).trim();
+        if (v.matches("(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])")) v = v + "_";
+        return v;
+    }
+
+    private static String fallbackName(Item item) {
+        String file = item.file.getName().replaceFirst("\\.[^.]*$", "");
+        File parent = item.file.getAbsoluteFile().getParentFile();
+        boolean generic = file.equalsIgnoreCase("game") || file.toLowerCase(Locale.ROOT).startsWith("game_part");
+        String n = sanitizeFolderName(generic && parent != null ? parent.getName() : file);
+        return n.isEmpty() ? "Wii U game" : n;
+    }
+
+    /** What a title ID is: base game, update, DLC, or a system title the user doesn't need. */
+    static String titleLabel(String titleId) {
+        String hi = titleId.substring(0, 8).toUpperCase(Locale.ROOT);
+        if (hi.equals("00050000")) return "Game";
+        if (hi.equals("0005000E")) return "Update";
+        if (hi.equals("0005000C")) return "DLC";
+        if (hi.equals("00050002")) return "Demo";
+        if (hi.equals("00050010") || hi.equals("0005001B") || hi.equals("00050030")) return "System title - not needed";
+        return "Unknown title";
+    }
+
+    static String folderLabel(String dirName) {
+        if (TITLE_DIR.matcher(dirName).matches()) return titleLabel(dirName);
+        Matcher m = PARTITION_DIR.matcher(dirName);
+        if (!m.matches()) return null;
+        if (m.group(2) != null) return titleLabel(m.group(2));
+        if (dirName.equals("SI")) return "Disc info - not needed";
+        return "System update - not needed";
+    }
+
+    /** Renames e.g. 000500001019E600 to "000500001019E600 (Game)". */
+    private void labelFolders(File dir) {
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        Arrays.sort(kids);
+        for (File k : kids) {
+            if (!k.isDirectory()) continue;
+            String label = folderLabel(k.getName());
+            if (label == null) continue;
+            File to = new File(dir, k.getName() + " (" + label + ")");
+            if (to.exists()) {
+                log("[GUI] " + k.getName() + " is the " + label + " (left unrenamed: \"" + to.getName() + "\" already exists)\n");
+            } else if (k.renameTo(to)) {
+                log("[GUI] " + k.getName() + "  \u2192  " + label + "\n");
+            } else {
+                log("[GUI] " + k.getName() + " is the " + label + " (couldn't rename the folder)\n");
+            }
+        }
+        log("[GUI] Saved in: " + dir.getAbsolutePath() + "\n");
+    }
+
+    /** Before a re-run, turn labelled folders back into plain IDs so JWUDTool's overwrite/skip rules still apply. */
+    private void unlabelFolders(File dir) {
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            Matcher m = LABELLED_DIR.matcher(k.getName());
+            if (k.isDirectory() && m.matches() && folderLabel(m.group(1)) != null) {
+                File raw = new File(dir, m.group(1));
+                if (!raw.exists()) k.renameTo(raw);
+            }
+        }
+    }
+
+    private static void deleteTree(File f) {
+        if (f == null) return;
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) deleteTree(k);
+        f.delete();
     }
 
     private static String summarise(String out, int code, Action a) {
@@ -1386,6 +1599,7 @@ public final class JWUDToolGUI extends JFrame {
         regexField.setText(prefs.get("regex", "/code/app.xml"));
         verifyBox.setSelected(prefs.getBoolean("verify", true));
         overwriteBox.setSelected(prefs.getBoolean("overwrite", false));
+        organiseBox.setSelected(prefs.getBoolean("organise", true));
         outField.setText(prefs.get("outDir", ""));
         if (prefs.getBoolean("outCustom", false)) outCustom.setSelected(true);
     }
@@ -1398,6 +1612,7 @@ public final class JWUDToolGUI extends JFrame {
         prefs.put("regex", regexText());
         prefs.putBoolean("verify", verifyBox.isSelected());
         prefs.putBoolean("overwrite", overwriteBox.isSelected());
+        prefs.putBoolean("organise", organiseBox.isSelected());
         prefs.put("outDir", outField.getText().trim());
         prefs.putBoolean("outCustom", outCustom.isSelected());
     }
