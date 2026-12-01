@@ -141,7 +141,8 @@ mvn clean package
 ```
 
 The runnable jar is written to `target/JWUDTool-GUI-<version>.jar`. Every push is built by
-GitHub Actions; pushing a tag such as `v1.4` publishes a release with the zip attached.
+GitHub Actions. To publish a release, create one on GitHub (Releases → Draft a new release,
+new tag such as `v1.4`) and the workflow attaches the zip and jar to it automatically.
 
 ## Credits
 

@@ -6,6 +6,8 @@ on:
     tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
+  release:
+    types: [ published ]   # publishing a release on GitHub builds it and attaches the files
 
 permissions:
   contents: write
@@ -45,10 +47,11 @@ jobs:
           path: dist/JWUDTool-GUI.zip
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.event.release.tag_name || github.ref_name }}
           files: |
             dist/JWUDTool-GUI.zip
             dist/JWUDTool-GUI/JWUDTool-GUI.jar
-          generate_release_notes: true
+          generate_release_notes: ${{ github.event_name != 'release' }}
