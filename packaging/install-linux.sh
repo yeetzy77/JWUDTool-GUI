@@ -44,7 +44,7 @@ Icon=jwudtool-gui
 Terminal=false
 Categories=Utility;Game;
 MimeType=application/x-wiiu-wud;application/x-wiiu-wux;
-StartupWMClass=JWUDToolGUI
+StartupWMClass=de-mas-jwudtool-gui-JWUDToolGUI
 DESKTOP
 
 command -v update-mime-database >/dev/null && update-mime-database "$MIME" || true

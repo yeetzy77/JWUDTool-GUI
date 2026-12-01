@@ -26,7 +26,6 @@ import de.mas.wiiu.jnus.implementations.wud.WUDImage;
 import de.mas.wiiu.jnus.implementations.wud.WiiUDisc;
 import de.mas.wiiu.jnus.interfaces.FSTDataProvider;
 import de.mas.wiiu.jnus.utils.Utils;
-import lombok.val;
 
 public class Main {
     private final static String OPTION_IN = "in";
@@ -215,7 +214,7 @@ public class Main {
 
         List<NUSTitle> titles = WUDLoader.getGamePartionsAsNUSTitles(wudInfo, Main.commonKey);
         System.out.println("Found " + titles.size() + " titles on the Disc.");
-        for (val title : titles) {
+        for (NUSTitle title : titles) {
             String newOutput = output;
             System.out.println("Extract files of Title " + String.format("%016X", title.getTMD().getTitleID()));
             if (newOutput == null) {
@@ -262,7 +261,7 @@ public class Main {
         System.out.println("Found " + partitions.size() + " titles on the Disc.");
 
         Set<String> paritionNames = new TreeSet<>();
-        for (val dp : partitions) {
+        for (FSTDataProvider dp : partitions) {
             String partitionName = dp.getName();
 
             int i = 0;

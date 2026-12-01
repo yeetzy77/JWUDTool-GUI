@@ -4,7 +4,13 @@
 	<modelVersion>4.0.0</modelVersion>
 	<groupId>de.mas</groupId>
 	<artifactId>jwudtool</artifactId>
-	<version>0.5</version>
+	<version>1.4</version>
+	<name>JWUDTool GUI</name>
+	<description>JWUDTool with a drag-and-drop desktop GUI</description>
+
+	<properties>
+		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+	</properties>
 
 	<profiles>
 		<profile>
@@ -34,21 +40,25 @@
 		<plugins>
 			<plugin>
 				<artifactId>maven-compiler-plugin</artifactId>
-				<version>3.7.0</version>
+				<version>3.13.0</version>
 				<configuration>
 					<source>1.8</source>
 					<target>1.8</target>
+					<!-- No annotation processing needed. Also stops an old Lombok (pulled in by
+					     JNUSLib) from being auto-run, which crashes on current JDKs. -->
+					<proc>none</proc>
 				</configuration>
 			</plugin>
 			<plugin>
 				<artifactId>maven-assembly-plugin</artifactId>
+				<version>3.7.1</version>
 				<executions>
 					<execution>
 						<id>make-assembly</id>
 						<configuration>
 							<archive>
 								<manifest>
-									<mainClass>de.mas.jwudtool.Main</mainClass>
+									<mainClass>de.mas.jwudtool.gui.JWUDToolGUI</mainClass>
 								</manifest>
 							</archive>
 							<descriptorRefs>
@@ -56,11 +66,12 @@
 							</descriptorRefs>
 							<!-- Stick jar in root dir, if you want -->
 							<outputDirectory>${jar_dir}</outputDirectory>
-							<finalName>JWUDTool-${project.version}-nightly</finalName>
+							<finalName>JWUDTool-GUI-${project.version}</finalName>
+							<appendAssemblyId>false</appendAssemblyId>
 						</configuration>
 						<phase>package</phase>
 						<goals>
-							<goal>attached</goal>
+							<goal>single</goal>
 						</goals>
 					</execution>
 				</executions>
@@ -80,15 +91,15 @@
 			<groupId>com.github.Maschell</groupId>
 			<artifactId>JNUSLib</artifactId>
 			<version>822cf2d</version>
+			<exclusions>
+				<exclusion>
+					<groupId>org.projectlombok</groupId>
+					<artifactId>lombok</artifactId>
+				</exclusion>
+			</exclusions>
 		</dependency>
 
-		<!-- https://mvnrepository.com/artifact/org.projectlombok/lombok -->
-		<dependency>
-			<groupId>org.projectlombok</groupId>
-			<artifactId>lombok</artifactId>
-			<version>1.18.4</version>
-			<scope>provided</scope>
-		</dependency>
+		<!-- Lombok removed: JWUDTool no longer uses it (JNUSLib is consumed prebuilt from JitPack). -->
 
 
 		<dependency>

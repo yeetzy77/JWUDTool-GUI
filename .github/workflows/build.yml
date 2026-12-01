@@ -1,0 +1,54 @@
+name: Build
+
+on:
+  push:
+    branches: [ master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Build
+        run: mvn -B -ntp clean package
+
+      - name: Smoke test
+        run: |
+          JAR=$(ls target/JWUDTool-GUI-*.jar)
+          java -jar "$JAR" --version
+          java -jar "$JAR" -help | head -3
+
+      - name: Package
+        run: |
+          mkdir -p dist/JWUDTool-GUI
+          cp target/JWUDTool-GUI-*.jar dist/JWUDTool-GUI/JWUDTool-GUI.jar
+          cp packaging/* README.md LICENSE dist/JWUDTool-GUI/
+          chmod +x dist/JWUDTool-GUI/*.sh
+          (cd dist && zip -qr JWUDTool-GUI.zip JWUDTool-GUI)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JWUDTool-GUI
+          path: dist/JWUDTool-GUI.zip
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/JWUDTool-GUI.zip
+            dist/JWUDTool-GUI/JWUDTool-GUI.jar
+          generate_release_notes: true

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts JWUDTool GUI. Needs Java 8 or newer (e.g. sudo apt install default-jre / sudo pacman -S jre-openjdk).
+# Starts JWUDTool GUI (JWUDTool is built in). Needs Java 8 or newer.
 # Any files given (or opened via "Open with") are added to the list; if the app is already open they go to that window.
 # Tiling Wayland compositors (Hyprland, Sway, ...) need this for Java windows to draw correctly.
 export _JAVA_AWT_WM_NONREPARENTING=1

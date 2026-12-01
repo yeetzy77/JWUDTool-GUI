@@ -2,6 +2,9 @@
  * Dark UI kit for JWUDTool GUI. Pure Swing, no external libraries, Java 8+.
  */
 
+package de.mas.jwudtool.gui;
+
+
 import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
 import java.awt.Color;

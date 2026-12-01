@@ -6,6 +6,9 @@
  * output into the window. Works on Windows, Linux and macOS with Java 8+.
  */
 
+package de.mas.jwudtool.gui;
+
+
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
@@ -78,7 +81,7 @@ import javax.swing.text.Document;
 
 public final class JWUDToolGUI extends JFrame {
 
-    private static final String VERSION = "1.3.1";
+    private static final String VERSION = "1.4";
     private static final String RELEASES_URL = "https://github.com/Maschell/JWUDTool/releases";
     private static final Pattern HEX32 = Pattern.compile("[0-9a-fA-F]{32}");
     private static final Pattern SPLIT_PART = Pattern.compile("game_part(\\d+)\\.wud", Pattern.CASE_INSENSITIVE);
@@ -674,7 +677,8 @@ public final class JWUDToolGUI extends JFrame {
         root.setBorder(new EmptyBorder(20, 22, 18, 22));
         JPanel head = Theme.transparent(new GridLayout(2, 1, 0, 2));
         head.add(Theme.label("Setup", Theme.UI_BOLD.deriveFont(17f), Theme.TEXT));
-        head.add(Theme.muted("The GUI runs the official JWUDTool jar. Put it next to this app to have it found automatically."));
+        head.add(Theme.muted(BUILTIN != null ? "JWUDTool is built into this app. You only need these settings to use a different version."
+                : "Choose the JWUDTool jar to use. Putting it next to this app also works."));
         root.add(head, BorderLayout.NORTH);
 
         JPanel form = Theme.transparent(new GridBagLayout());
@@ -684,7 +688,7 @@ public final class JWUDToolGUI extends JFrame {
         c.gridx = 0;
         c.gridy = 0;
         c.gridwidth = 2;
-        form.add(Theme.caption("JWUDTool jar"), c);
+        form.add(Theme.caption(BUILTIN != null ? "Use a different JWUDTool jar (optional)" : "JWUDTool jar"), c);
         c.gridy = 1;
         c.gridwidth = 1;
         c.weightx = 1;
@@ -693,7 +697,10 @@ public final class JWUDToolGUI extends JFrame {
         c.gridx = 1;
         c.weightx = 0;
         c.fill = GridBagConstraints.NONE;
-        form.add(Theme.button("Browse\u2026", Theme.Kind.SECONDARY, e -> browseJar()), c);
+        JPanel jarBtns = Theme.transparent(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        jarBtns.add(Theme.button("Browse\u2026", Theme.Kind.SECONDARY, e -> browseJar()));
+        if (BUILTIN != null) jarBtns.add(Theme.button("Use built-in", Theme.Kind.GHOST, e -> jarField.setText("")));
+        form.add(jarBtns, c);
         c.gridx = 0;
         c.gridy = 2;
         c.gridwidth = 2;
@@ -721,7 +728,7 @@ public final class JWUDToolGUI extends JFrame {
         root.add(btns, BorderLayout.SOUTH);
 
         d.setContentPane(root);
-        d.setSize(640, 330);
+        d.setSize(700, 340);
         d.setLocationRelativeTo(this);
         refreshAll();
         d.setVisible(true);
@@ -917,13 +924,38 @@ public final class JWUDToolGUI extends JFrame {
         return Action.COMPRESS;
     }
 
+    /** This app's own jar, if it has JWUDTool built in (the normal release build); otherwise null. */
+    private static final File BUILTIN = findBuiltinEngine();
+
+    private static File findBuiltinEngine() {
+        try {
+            Class.forName("de.mas.jwudtool.Main", false, JWUDToolGUI.class.getClassLoader());
+            Class.forName("de.mas.wiiu.jnus.WUDLoader", false, JWUDToolGUI.class.getClassLoader());
+            File self = new File(JWUDToolGUI.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            return self.isFile() ? self : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** A separately chosen JWUDTool jar (optional override), or null to use the built-in one. */
     private File jarFile() {
         String s = jarField.getText().trim();
         return s.isEmpty() ? null : new File(s);
     }
 
-    private File jarDir() {
+    private boolean usingBuiltin() {
+        return jarFile() == null && BUILTIN != null;
+    }
+
+    private boolean engineOk() {
         File j = jarFile();
+        return j != null ? j.isFile() : BUILTIN != null;
+    }
+
+    /** Folder JWUDTool runs in; a common.key placed here is picked up automatically. */
+    private File jarDir() {
+        File j = usingBuiltin() ? BUILTIN : jarFile();
         return j != null && j.getAbsoluteFile().getParentFile() != null ? j.getAbsoluteFile().getParentFile() : new File(".").getAbsoluteFile();
     }
 
@@ -953,18 +985,21 @@ public final class JWUDToolGUI extends JFrame {
 
     private void refreshAll() {
         File jar = jarFile();
-        boolean jarOk = jar != null && jar.isFile();
-        if (jar == null) {
-            setInfo(jarStatus, Theme.BAD, "No jar chosen yet. Download JWUDTool-0.4.jar and put it next to this app.");
+        boolean jarOk = engineOk();
+        if (jar == null && BUILTIN != null) {
+            setInfo(jarStatus, Theme.GOOD, "Using the built-in JWUDTool. Leave this empty unless you want a different version.");
+        } else if (jar == null) {
+            setInfo(jarStatus, Theme.BAD, "No JWUDTool found. Download JWUDTool-0.4.jar and choose it here.");
         } else if (!jarOk) {
             setInfo(jarStatus, Theme.BAD, "Not found: " + jar.getPath());
         } else {
-            setInfo(jarStatus, Theme.GOOD, "Ready. A common.key next to this jar is picked up automatically.");
+            setInfo(jarStatus, Theme.GOOD, "Using " + jar.getName() + ". A common.key next to it is picked up automatically.");
         }
         if (enginePill != null) {
             enginePill.setIcon(new Theme.DotIcon(jarOk ? Theme.GOOD : Theme.WARN));
-            enginePill.setText(jarOk ? jar.getName() : "Set up JWUDTool");
-            enginePill.setToolTipText(jarOk ? jar.getAbsolutePath() + " - click to change" : "Choose the JWUDTool jar");
+            enginePill.setText(!jarOk ? "Set up JWUDTool" : jar == null ? "JWUDTool built in" : jar.getName());
+            enginePill.setToolTipText(!jarOk ? "Choose the JWUDTool jar"
+                    : (jar == null ? "Built-in JWUDTool (" + BUILTIN.getName() + ")" : jar.getAbsolutePath()) + " - click for settings");
         }
 
         Action a = action();
@@ -1013,9 +1048,16 @@ public final class JWUDToolGUI extends JFrame {
     private List<String> baseCommand() {
         List<String> cmd = new ArrayList<String>();
         cmd.add(javaField.getText().trim().isEmpty() ? defaultJava() : javaField.getText().trim());
-        cmd.add("-jar");
-        File jar = jarFile();
-        cmd.add(jar == null ? "JWUDTool.jar" : jar.getAbsolutePath());
+        if (usingBuiltin()) {
+            // run the JWUDTool command line that is bundled inside this jar
+            cmd.add("-cp");
+            cmd.add(BUILTIN.getAbsolutePath());
+            cmd.add("de.mas.jwudtool.Main");
+        } else {
+            cmd.add("-jar");
+            File jar = jarFile();
+            cmd.add(jar == null ? "JWUDTool.jar" : jar.getAbsolutePath());
+        }
         return cmd;
     }
 
@@ -1116,8 +1158,7 @@ public final class JWUDToolGUI extends JFrame {
     // ----------------------------------------------------------------- run
 
     private String findProblem() {
-        File jar = jarFile();
-        if (jar == null || !jar.isFile()) return "Choose the JWUDTool .jar first (button at the top right).";
+        if (!engineOk()) return "Choose the JWUDTool .jar first (button at the top right).";
         if (items.isEmpty()) return "Add at least one image (drag it into the window).";
         Action a = action();
         if (a == Action.VERIFY) {
@@ -1774,7 +1815,8 @@ public final class JWUDToolGUI extends JFrame {
 
     private void loadPrefs() {
         String jar = prefs.get("jar", "");
-        if (jar.isEmpty() || !new File(jar).isFile()) {
+        if (!jar.isEmpty() && !new File(jar).isFile()) jar = "";
+        if (jar.isEmpty() && BUILTIN == null) {
             File found = findJarNearby();
             jar = found == null ? "" : found.getAbsolutePath();
         }
@@ -2062,8 +2104,18 @@ public final class JWUDToolGUI extends JFrame {
     }
 
     public static void main(String[] args) {
-        if (args.length > 0 && (args[0].equals("--version") || args[0].equals("-v"))) {
+        if (args.length > 0 && args[0].equals("--version")) {
             System.out.println("JWUDTool GUI " + VERSION);
+            return;
+        }
+        // Command-line use: "java -jar JWUDTool-GUI.jar -in game.wud -compress" behaves exactly like JWUDTool.
+        if (args.length > 0 && args[0].startsWith("-")) {
+            try {
+                de.mas.jwudtool.Main.main(args);
+            } catch (Exception e) {
+                e.printStackTrace();
+                System.exit(1);
+            }
             return;
         }
         // Opening files while the app is already running adds them to the open window.
@@ -2078,7 +2130,7 @@ public final class JWUDToolGUI extends JFrame {
                 List<File> files = new ArrayList<File>();
                 for (String a : args) files.add(new File(a));
                 g.addFiles(files);
-            } else if (g.jarFile() == null || !g.jarFile().isFile()) {
+            } else if (!g.engineOk()) {
                 SwingUtilities.invokeLater(g::showSettings);
             }
         });
